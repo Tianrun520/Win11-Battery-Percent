@@ -1,27 +1,55 @@
 #include "common.h"
-#include <shellapi.h>
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR param, int)
+#include <memory>
+#include <string_view>
+
+bool isActive();
+int requestStop();
+int showSettings(HINSTANCE);
+
+static bool trayReady()
 {
-    if (!wcscmp(param, L"/stop"))
-    {
-        HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, stopFlag);
-        if (stop)
-        {
-            SetEvent(stop);
-            CloseHandle(stop);
-            Sleep(1500);
-        }
+    HWND tray = FindWindowW(L"Shell_TrayWnd", nullptr);
+    return tray && FindWindowExW(tray, nullptr, L"TrayNotifyWnd", nullptr);
+}
+
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR param, int)
+{
+    const std::wstring_view option(param);
+    if (option == L"/settings")
+        return showSettings(instance);
+    if (option == L"/status")
+        return isActive() ? 0 : 1;
+    if (option == L"/stop")
+        return requestStop();
+    if (!option.empty() && option != L"/login")
+        return 9;
+    if (isActive())
         return 0;
-    }
-    if (auto h = OpenEventW(SYNCHRONIZE, FALSE, activeFlag))
+    // One launch at a time per interactive session. Never run a background service.
+    HANDLE lock = CreateEventW(nullptr, TRUE, FALSE, launchFlag);
+    DWORD error = GetLastError();
+    if (!lock)
+        return 10;
+    std::unique_ptr<void, decltype(&CloseHandle)> guard(lock, CloseHandle);
+    if (error == ERROR_ALREADY_EXISTS)
+        return 0;
+    if (option == L"/login")
     {
-        bool running = WaitForSingleObject(h, 0) == WAIT_OBJECT_0;
-        CloseHandle(h);
-        if (running)
-            return 0;
+        // Require a stable notification area before starting, with a bounded wait.
+        int ready = 0;
+        for (int i = 0; i < 60 && ready < 4; ++i)
+        {
+            if (WaitForSingleObject(lock, 500) != WAIT_TIMEOUT)
+                return 15;
+            ready = trayReady() ? ready + 1 : 0;
+        }
+        if (ready < 4)
+            return 2;
     }
-    if (!wcscmp(param, L"/login"))
-        Sleep(8000);
+    if (isActive())
+        return 0;
+    if (WaitForSingleObject(lock, 0) != WAIT_TIMEOUT)
+        return 15;
     DWORD pid = trayProcess();
     if (!pid)
         return 2;
@@ -46,7 +74,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR param, int)
         GetProcAddress(xaml, "InitializeXamlDiagnosticsEx"));
     if (!connect)
         return 7;
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED)))
+        return 13;
     HRESULT result = E_FAIL;
     for (int i = 1; i <= 8 && pid == trayProcess(); i++)
     {
@@ -67,7 +96,11 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR param, int)
             if (ok)
                 return 0;
         }
-        Sleep(100);
+        if (WaitForSingleObject(lock, 100) != WAIT_TIMEOUT)
+        {
+            requestStop();
+            return 15;
+        }
     }
     return 8;
 }

@@ -25,3 +25,4 @@ inline std::filesystem::path folder(HMODULE module)
 }
 inline const wchar_t *stopFlag = L"Local\\NativeBatteryText_Stop_9fa89477";
 inline const wchar_t *activeFlag = L"Local\\NativeBatteryText_Active_9fa89477";
+inline constexpr auto launchFlag = L"Local\\BatteryPercent_Launch_9fa89477";
