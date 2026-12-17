@@ -1,0 +1,10 @@
+/build/
+/out/
+/.vs/
+/.vscode/
+*.log
+*.exe
+*.dll
+*.pdb
+*.obj
+*.user
